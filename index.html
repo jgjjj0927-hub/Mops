@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Сапсан Гиперварп & Дрифт</title>
+  <link rel="stylesheet" href="styl.css" />
+</head>
+<body>
+
+  <div id="scene-wrapper">
+    <!-- Верхняя плашка -->
+    <div class="top-hud">
+      <div class="status-text" id="hud-status">250 КМ/Ч · КРУИЗ</div>
+      <button class="play-pause-btn" id="toggle-play" aria-label="Пауза / Воспроизведение">
+        <svg id="icon-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        <svg id="icon-play" viewBox="0 0 24 24" style="display:none;"><path d="M8 5v14l11-7z"/></svg>
+      </button>
+    </div>
+
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <!-- Нижняя панель управления -->
+  <div class="bottom-panel">
+    <div class="control-group">
+      <div class="control-header">
+        <label class="control-label" for="speed-slider">Скорость Сапсана</label>
+        <span class="speed-value" id="speed-display">250 км/ч</span>
+      </div>
+      <input type="range" id="speed-slider" min="0" max="100" value="15" />
+    </div>
+
+    <div class="control-row">
+      <div class="label-stack">
+        <label class="control-label" for="time-select">Время суток</label>
+        <span class="sub-label">Освещение и фары</span>
+      </div>
+      <select id="time-select">
+        <option value="day" selected>День</option>
+        <option value="evening">Вечер</option>
+        <option value="night">Ночь</option>
+      </select>
+    </div>
+
+    <div class="control-row">
+      <div class="label-stack">
+        <span class="control-label">Давать стани (дрифт)</span>
+        <span class="sub-label">Занос и дым из-под колёс</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="drift-toggle" />
+        <span class="slider-toggle"></span>
+      </label>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const sceneWrapper = document.getElementById('scene-wrapper');
+
+    const speedSlider = document.getElementById('speed-slider');
+    const speedDisplay = document.getElementById('speed-display');
+    const hudStatus = document.getElementById('hud-status');
+    const timeSelect = document.getElementById('time-select');
+    const driftToggle = document.getElementById('drift-toggle');
+    const togglePlayBtn = document.getElementById('toggle-play');
+    const iconPause = document.getElementById('icon-pause');
+    const iconPlay = document.getElementById('icon-play');
+
+    let width, height;
+    let isPlaying = true;
+    let speedVal = 15;
+    let prevSpeedVal = 15;
+    let timeOfDay = 'day';
+    let isDrifting = false;
+    let driftAngle = 0;
+
+    // Объекты окружения и эффектов
+    let buildingsFar = [];
+    let buildingsNear = [];
+    let sleepersOffset = 0;
+    let particles = [];
+    let warpLines = [];
+    let pug = null;
+    let purpleSplatters = [];
+
+    const themes = {
+      day: {
+        skyTop: '#38bdf8',
+        skyBottom: '#e0f2fe',
+        farBuilding: '#7dd3fc',
+        nearBuilding: '#0284c7',
+        windowLit: '#fef08a',
+        windowLitChance: 0.1,
+        ground: '#334155',
+        headlight: false
+      },
+      evening: {
+        skyTop: '#4c1d95',
+        skyBottom: '#fb923c',
+        farBuilding: '#6d28d9',
+        nearBuilding: '#311042',
+        windowLit: '#fde047',
+        windowLitChance: 0.55,
+        ground: '#1e1b4b',
+        headlight: true
+      },
+      night: {
+        skyTop: '#020617',
+        skyBottom: '#1e1b4b',
+        farBuilding: '#0f172a',
+        nearBuilding: '#090d16',
+        windowLit: '#fef08a',
+        windowLitChance: 0.85,
+        ground: '#090d16',
+        headlight: true
+      }
+    };
+
+    function resize() {
+      width = canvas.width = sceneWrapper.clientWidth;
+      height = canvas.height = sceneWrapper.clientHeight;
+      initCity();
+    }
+
+    function initCity() {
+      buildingsFar = [];
+      buildingsNear = [];
+      for (let x = -100; x < width + 300; x += 90) {
+        buildingsFar.push({
+          x,
+          w: 70 + Math.random() * 40,
+          h: 120 + Math.random() * 140
+        });
+      }
+      for (let x = -100; x < width + 300; x += 130) {
+        const w = 90 + Math.random() * 50;
+        const h = 150 + Math.random() * 190;
+        const windows = [];
+        for (let wy = 20; wy < h - 30; wy += 26) {
+          for (let wx = 14; wx < w - 20; wx += 22) {
+            windows.push({ wx, wy, seed: Math.random() });
+          }
+        }
+        buildingsNear.push({ x, w, h, windows });
+      }
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Форматирование скорости
+    function formatSpeed(val) {
+      if (val === 0) return '0 км/ч';
+      if (val < 40) {
+        const kmh = Math.round((val / 40) * 350);
+        return `${kmh} км/ч`;
+      }
+      if (val === 100) {
+        return '8,28 × 10⁵⁸ км/ч (МАКС)';
+      }
+      const exp = Math.floor(((val - 40) / 60) * 58);
+      const mantissa = (1 + ((val % 7) * 1.18)).toFixed(2).replace('.', ',');
+      return `${mantissa} × 10^${exp} км/ч`;
+    }
+
+    function updateHUD() {
+      const speedText = formatSpeed(speedVal);
+      speedDisplay.textContent = speedText;
+
+      let modes = [];
+      if (speedVal >= 75) modes.push('ГИПЕРВАРП');
+      else if (speedVal >= 40) modes.push('СВЕРХЗВУК');
+      else if (speedVal === 0) modes.push('СТОП');
+      else modes.push('КРУИЗ');
+
+      if (isDrifting && speedVal > 5) modes.push('ДРИФТ');
+
+      const cleanSpeed = speedText.replace(' (МАКС)', '');
+      hudStatus.textContent = `${cleanSpeed} · ${modes.join(' · ')}`;
+
+      if (speedVal >= 80) {
+        sceneWrapper.classList.add('camera-shake');
+      } else {
+        sceneWrapper.classList.remove('camera-shake');
+      }
+    }
+
+    // События UI
+    speedSlider.addEventListener('input', (e) => {
+      const newVal = Number(e.target.value);
+      const drop = prevSpeedVal - newVal;
+
+      // Проверка на резкое торможение во время дрифта
+      if (isDrifting && drop >= 28 && prevSpeedVal >= 45 && !pug) {
+        ejectPug();
+      }
+
+      prevSpeedVal = newVal;
+      speedVal = newVal;
+      updateHUD();
+    });
+
+    timeSelect.addEventListener('change', (e) => {
+      timeOfDay = e.target.value;
+      const t = themes[timeOfDay];
+      sceneWrapper.style.background = `linear-gradient(180deg, ${t.skyTop} 0%, ${t.skyBottom} 100%)`;
+    });
+
+    driftToggle.addEventListener('change', (e) => {
+      isDrifting = e.target.checked;
+      updateHUD();
+    });
+
+    togglePlayBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      iconPause.style.display = isPlaying ? 'block' : 'none';
+      iconPlay.style.display = isPlaying ? 'none' : 'block';
+    });
+
+    // Вылет мопса при резком торможении
+    function ejectPug() {
+      const trainX = width * 0.5;
+      const trackY = height * 0.72;
+      pug = {
+        x: trainX + 40,
+        y: trackY - 55,
+        vx: 9 + Math.random() * 4,
+        vy: -11,
+        rotation: 0,
+        vRot: 0.25
+      };
+    }
+
+    // Взрыв фиолетовой жидкости
+    function spawnPurpleSplash(x, y) {
+      for (let i = 0; i < 45; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 3 + Math.random() * 14;
+        purpleSplatters.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 4,
+          radius: 4 + Math.random() * 10,
+          alpha: 1
+        });
+      }
+      // Клякса на рельсах
+      for (let i = 0; i < 12; i++) {
+        purpleSplatters.push({
+          x: x + (Math.random() - 0.5) * 90,
+          y: y + 4,
+          vx: 0,
+          vy: 0,
+          radius: 8 + Math.random() * 16,
+          alpha: 0.95,
+          isPuddle: true
+        });
+      }
+    }
+
+    // Частицы дыма, огня и искр
+    function spawnDriftParticles(trainX, trackY) {
+      const wheelPositions = [trainX - 130, trainX - 60, trainX + 60, trainX + 130];
+      wheelPositions.forEach(wx => {
+        // Дым
+        if (Math.random() < 0.7) {
+          particles.push({
+            type: 'smoke',
+            x: wx + (Math.random() - 0.5) * 20,
+            y: trackY - 6,
+            vx: -4 - Math.random() * 6,
+            vy: -1 - Math.random() * 2.5,
+            size: 10 + Math.random() * 14,
+            alpha: 0.85
+          });
+        }
+        // Огонь и искры
+        if (Math.random() < 0.8) {
+          particles.push({
+            type: Math.random() < 0.4 ? 'fire' : 'spark',
+            x: wx,
+            y: trackY - 2,
+            vx: -6 - Math.random() * 10,
+            vy: -Math.random() * 5,
+            size: 3 + Math.random() * 5,
+            alpha: 1
+          });
+        }
+      });
+    }
+
+    function drawSapsan(x, y, angle) {
+      ctx.save();
+      ctx.translate(x, y);
+      // Имитация заноса: разворот + наклон перспективы
+      ctx.rotate(angle);
+      ctx.transform(1, 0, Math.sin(angle) * 0.45, 1, 0, 0);
+
+      const w = 340;
+      const h = 68;
+
+      // Тень под поездом
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath();
+      ctx.ellipse(0, 4, w * 0.52, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Колёсные тележки
+      ctx.fillStyle = '#1e293b';
+      [-125, -75, 75, 125].forEach(wx => {
+        ctx.beginPath();
+        ctx.arc(wx, -6, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
+
+      // Основной белый аэродинамический корпус
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -10);
+      ctx.lineTo(-w / 2 + 12, -h + 15);
+      ctx.quadraticCurveTo(-w / 2 + 25, -h, -w / 2 + 55, -h);
+      ctx.lineTo(w / 2 - 75, -h);
+      // Обтекаемый нос Сапсана справа
