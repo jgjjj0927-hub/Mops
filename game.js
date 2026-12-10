@@ -562,4 +562,122 @@
         const windows = [];
         for (let wy = 20; wy < h - 30; wy += 26) {
           for (let wx = 14; wx < w - 20; wx += 22) {
-            windows
+            windows.push({ wx, wy, seed: Math.random() });
+          }
+        }
+        b.x = width + 100 + Math.random() * 100;
+        b.w = w;
+        b.h = h;
+        b.windows = windows;
+      }
+    }
+
+    // Дрифт: спавн частиц и клякс
+    if (isDrifting && speedVal > 5) {
+      spawnDriftParticles(width * 0.5, height * GROUND_RATIO + 22);
+      if (Math.random() < 0.06) {
+        spawnPurpleSplash(width * 0.5 + 60 + Math.random() * 80, height * GROUND_RATIO + 30);
+      }
+    }
+
+    // Гиперварп: линии скорости
+    if (speedVal >= 60) {
+      const rate = (speedVal - 60) / 40;
+      if (Math.random() < rate * 0.9) spawnWarpLine();
+    }
+
+    // Обновление частиц
+    for (const p of particles) {
+      p.x += p.vx * dt * 60;
+      p.y += p.vy * dt * 60;
+      if (p.type === 'smoke') {
+        p.vy += 0.05;
+        p.size += (p.growth || 0.2);
+        p.alpha -= 0.012;
+      } else if (p.type === 'fire') {
+        p.vy += 0.08;
+        p.alpha -= 0.03;
+      } else {
+        p.vy += 0.4;
+        p.alpha -= 0.02;
+      }
+    }
+    particles = particles.filter(p => p.alpha > 0);
+
+    // Линии варпа
+    for (const l of warpLines) {
+      l.x -= l.speed * dt;
+    }
+    warpLines = warpLines.filter(l => l.x + l.len > 0);
+
+    // Кляксы
+    for (const s of purpleSplatters) {
+      if (!s.isPuddle) {
+        s.x += s.vx * dt * 60;
+        s.y += s.vy * dt * 60;
+        s.vy += 0.5;
+        s.alpha -= 0.015;
+      } else {
+        s.alpha -= 0.004;
+      }
+    }
+    purpleSplatters = purpleSplatters.filter(s => s.alpha > 0);
+
+    // Мопс
+    if (pug) {
+      pug.x += pug.vx * dt * 60;
+      pug.y += pug.vy * dt * 60;
+      pug.vy += 0.5;
+      pug.rotation += pug.vRot * dt * 60;
+
+      const groundLine = height * GROUND_RATIO + 30;
+      if (pug.y >= groundLine && !pug.onGround) {
+        pug.y = groundLine;
+        pug.vy *= -0.5;
+        pug.vx *= 0.8;
+        pug.vRot *= 0.7;
+        if (Math.abs(pug.vy) < 1.5) pug.onGround = true;
+      }
+      if (pug.onGround) {
+        pug.vx *= 0.98;
+        pug.rotation *= 0.97;
+      }
+      if (pug.x > width + 80 || pug.x < -80) pug = null;
+    }
+  }
+
+  // ---------- Главный цикл ----------
+  function frame(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+
+    const t = themes[timeOfDay];
+
+    if (isPlaying) {
+      update(dt);
+    }
+
+    drawSky(t);
+    drawCity(t);
+    drawGround(t);
+
+    // Линии варпа — за поездом, но поверх сцены
+    drawWarpLines();
+
+    // Поезд
+    const trainX = width * 0.5;
+    const trainY = height * GROUND_RATIO + 8;
+    drawSapsan(trainX, trainY, driftAngle);
+
+    // Эффекты поверх
+    drawParticles();
+    drawSplatters();
+    drawPug();
+
+    requestAnimationFrame(frame);
+  }
+
+  // Стартовое состояние HUD и первый кадр
+  updateHUD();
+  requestAnimationFrame(frame);
+})();
